@@ -13,6 +13,17 @@
 //   engine.setSynthFollow(moria, volume);  // moria=null or volume=0 to disable
 
 const DEFAULT_VOICE_GATE_THRESHOLD = 0.02;
+// iPhone and iPad deliver a much quieter raw mic signal than a desktop
+// (the detector reads it BEFORE the makeup gain), so at the desktop gate a
+// singer had to be right at the device to be heard at all.
+const IOS_VOICE_GATE_THRESHOLD = 0.005;
+const DEFAULT_VOICE_INPUT_GAIN = 6;
+function isIOSDevice() {
+  try {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  } catch (e) { return false; }
+}
 
 export class AudioEngine {
   constructor() {
@@ -158,7 +169,7 @@ export class AudioEngine {
       };
       this._voiceNode.port.postMessage({
         type: 'gate_threshold',
-        amp: DEFAULT_VOICE_GATE_THRESHOLD,
+        amp: this._liveGateThreshold(),
       });
 
       await this._sendVoiceWasmInit(this._voiceNode);
@@ -363,6 +374,16 @@ export class AudioEngine {
   setVoiceInputGain(gain) {
     this._voiceInputGain = Math.max(0, Math.min(16, gain ?? 1));
     if (this._voiceInputGainNode) this._voiceInputGainNode.gain.value = this._voiceInputGain;
+    if (this._voiceNode) this._voiceNode.port.postMessage({ type: 'gate_threshold', amp: this._liveGateThreshold() });
+  }
+
+  // The live mic's detector gate follows the mic gain slider: at the default
+  // gain it is the platform's base gate, and raising the gain lowers the
+  // gate in proportion, so "Mic gain" also decides how far away a voice is
+  // still picked up. Lowering the gain below the default never raises it.
+  _liveGateThreshold() {
+    const base = isIOSDevice() ? IOS_VOICE_GATE_THRESHOLD : DEFAULT_VOICE_GATE_THRESHOLD;
+    return base * DEFAULT_VOICE_INPUT_GAIN / Math.max(DEFAULT_VOICE_INPUT_GAIN, this._voiceInputGain || 0);
   }
 
   // Voice-monitor mix volume (the dry, EQ'd version of the singer).
