@@ -1,6 +1,6 @@
 import init, { JsTuningGrid } from './pkg/chanterlab_core.js';
 import { ScaleLadder    } from './ui/scale_ladder.js?v=raga-1';
-import { AudioEngine    } from './audio/audio_engine.js?v=reference-player-2';
+import { AudioEngine    } from './audio/audio_engine.js?v=mic-retry-1';
 import { VKeyboard      } from './ui/vkeyboard.js?v=0.2.0-alpha.0';
 import { Singscope      } from './ui/singscope.js?v=reference-player-2';
 import { NoteIndicator  } from './ui/note_indicator.js?v=raga-1';
@@ -398,6 +398,7 @@ function wireAudioInit() {
       app.engine.setSynthFollow(null, 0);
     } catch (e) {
       console.error('Audio init failed', e);
+      statusEl.textContent = `Audio failed (${(e && (e.name || e.message)) || 'unknown error'}), tap to retry`;
     }
   }
 
@@ -407,8 +408,11 @@ function wireAudioInit() {
       await app.engine.initVoice(handlePitchEvent);
       statusEl.textContent = '▶ Audio + Mic';
     } catch (e) {
-      // Mic permission denied or unavailable — non-fatal.
+      // Mic permission denied or unavailable — non-fatal. Say why on the
+      // page (a phone has no console) and let the next tap try again.
       console.warn('Voice init failed (mic unavailable?)', e);
+      const why = (e && (e.name || e.message)) || 'unknown error';
+      statusEl.textContent = app.engine.ready ? `▶ Audio on · mic off (${why}), tap to retry` : `Mic off (${why}), tap to retry`;
     }
   }
 
@@ -420,8 +424,12 @@ function wireAudioInit() {
   document.addEventListener('keydown', ensureAudio, { once: true });
 
   // A second user gesture (or the same one if audio was already up) starts mic.
-  document.addEventListener('click', async () => { await ensureAudio(); ensureVoice(); });
-  document.addEventListener('keydown', async () => { await ensureAudio(); ensureVoice(); });
+  // touchend as well: iOS Safari sends no click for a tap on a plain
+  // (non-button) part of the page, so a tap there never reached this.
+  const startBoth = async () => { await ensureAudio(); if (app.engine.ready) ensureVoice(); };
+  document.addEventListener('click', startBoth);
+  document.addEventListener('touchend', startBoth);
+  document.addEventListener('keydown', startBoth);
 }
 
 function handlePitchEvent(msg) {
