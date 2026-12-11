@@ -1,6 +1,6 @@
 import init, { JsTuningGrid } from './pkg/chanterlab_core.js';
 import { ScaleLadder    } from './ui/scale_ladder.js?v=raga-1';
-import { AudioEngine    } from './audio/audio_engine.js?v=mic-retry-1';
+import { AudioEngine    } from './audio/audio_engine.js?v=mic-retry-2';
 import { VKeyboard      } from './ui/vkeyboard.js?v=0.2.0-alpha.0';
 import { Singscope      } from './ui/singscope.js?v=reference-player-2';
 import { NoteIndicator  } from './ui/note_indicator.js?v=raga-1';
