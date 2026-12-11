@@ -68,7 +68,11 @@ export class AudioEngine {
 
     this._initPromise = (async () => {
       this._ctx = new AudioContext();
-      if (this._ctx.state === 'suspended') await this._ctx.resume();
+      // iOS reports 'interrupted' as well as 'suspended'. A refused resume
+      // must not fail init for good: the next gesture resumes it.
+      if (this._ctx.state !== 'running') {
+        try { await this._ctx.resume(); } catch (e) { console.warn('AudioContext resume refused', e); }
+      }
 
       // AudioWorklet path is relative to the module URL.
       await this._ctx.audioWorklet.addModule(new URL('./synth_worklet.js', import.meta.url));
@@ -94,6 +98,8 @@ export class AudioEngine {
         });
       }
     })();
+    // A failed init must not be remembered: the next gesture tries again.
+    this._initPromise.catch(() => { this._initPromise = null; });
 
     return this._initPromise;
   }
@@ -109,6 +115,20 @@ export class AudioEngine {
     this._voiceInitPromise = (async () => {
       if (!this._ready) await this.init();
 
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('This browser gives the page no microphone access');
+      }
+      // iOS (Safari 16.4 and later): claim the play-and-record audio session
+      // BEFORE getUserMedia, as the choir app does. Without it the session
+      // changes category under the running AudioContext when capture starts,
+      // and the context can be left interrupted with a silent mic. Not
+      // present in other browsers, where this does nothing.
+      try {
+        if ('audioSession' in navigator && navigator.audioSession.type !== 'play-and-record') {
+          navigator.audioSession.type = 'play-and-record';
+        }
+      } catch (e) { /* not supported: carry on */ }
+
       // Ask the browser for an unprocessed mic signal. iOS Safari defaults
       // echoCancellation/noiseSuppression/autoGainControl all to ON, which
       // mangle the signal before our pitch detector sees it. We want raw.
@@ -120,6 +140,10 @@ export class AudioEngine {
         },
         video: false,
       });
+      // Starting capture can suspend or interrupt the context on iOS.
+      if (this._ctx.state !== 'running') {
+        try { await this._ctx.resume(); } catch (e) { console.warn('AudioContext resume after mic start refused', e); }
+      }
       await this._ensureVoiceWorkletModule();
 
       this._voiceNode = new AudioWorkletNode(this._ctx, 'voice-processor', {
@@ -155,6 +179,18 @@ export class AudioEngine {
         this._pendingVoiceTable = null;
       }
     })();
+    // A failed start (permission refused, capture interrupted) used to be
+    // remembered for the life of the page, so no later tap could start the
+    // mic. Undo the partial start so the next gesture tries again.
+    this._voiceInitPromise.catch(() => {
+      this._voiceInitPromise = null;
+      try { this._micStream?.getTracks().forEach(t => t.stop()); } catch (e) { /* ignore */ }
+      this._micStream = null;
+      try { this._micSource?.disconnect(); } catch (e) { /* ignore */ }
+      this._micSource = null;
+      try { this._voiceNode?.disconnect(); } catch (e) { /* ignore */ }
+      this._voiceNode = null;
+    });
 
     return this._voiceInitPromise;
   }
